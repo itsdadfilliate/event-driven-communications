@@ -1,0 +1,228 @@
+// Prisma schema for CPaaS Platform
+// PostgreSQL-backed, AWS RDS ready
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Messaging ─────────────────────────────────────────────────────────────────
+
+model Message {
+  id            String        @id @default(cuid())
+  externalId    String?       @unique // provider's message ID for idempotency
+  direction     Direction
+  channel       Channel
+  from          String
+  to            String
+  body          String?
+  mediaUrls     String[]
+  status        MessageStatus @default(QUEUED)
+  errorCode     String?
+  errorMessage  String?
+  metadata      Json?
+  idempotencyKey String?      @unique
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  sentAt        DateTime?
+  deliveredAt   DateTime?
+
+  auditLogs AuditLog[]
+
+  @@index([from, createdAt])
+  @@index([to, createdAt])
+  @@index([status, createdAt])
+  @@index([channel, createdAt])
+}
+
+enum Direction {
+  INBOUND
+  OUTBOUND
+}
+
+enum Channel {
+  SMS
+  RCS
+  VOICE
+  WHATSAPP
+}
+
+enum MessageStatus {
+  QUEUED
+  SENDING
+  SENT
+  DELIVERED
+  FAILED
+  UNDELIVERED
+  RECEIVED
+}
+
+// ─── Voice ─────────────────────────────────────────────────────────────────────
+
+model VoiceCall {
+  id             String    @id @default(cuid())
+  externalId     String?   @unique
+  direction      Direction
+  from           String
+  to             String
+  status         CallStatus @default(INITIATED)
+  duration       Int?       // seconds
+  recordingUrl   String?
+  transcription  String?
+  metadata       Json?
+  idempotencyKey String?   @unique
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  answeredAt     DateTime?
+  endedAt        DateTime?
+
+  auditLogs AuditLog[]
+
+  @@index([from, createdAt])
+  @@index([to, createdAt])
+  @@index([status, createdAt])
+}
+
+enum CallStatus {
+  INITIATED
+  RINGING
+  ANSWERED
+  IN_PROGRESS
+  COMPLETED
+  BUSY
+  FAILED
+  NO_ANSWER
+  CANCELED
+}
+
+// ─── AI Agent Workflows ────────────────────────────────────────────────────────
+
+model AIWorkflow {
+  id          String          @id @default(cuid())
+  name        String
+  description String?
+  type        WorkflowType
+  status      WorkflowStatus  @default(IDLE)
+  config      Json            // workflow definition / prompts / tools
+  metadata    Json?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  runs       WorkflowRun[]
+  auditLogs  AuditLog[]
+}
+
+model WorkflowRun {
+  id           String      @id @default(cuid())
+  workflowId   String
+  status       RunStatus   @default(PENDING)
+  input        Json?
+  output       Json?
+  steps        Json?       // array of step results
+  errorMessage String?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  workflow   AIWorkflow @relation(fields: [workflowId], references: [id])
+  auditLogs  AuditLog[]
+
+  @@index([workflowId, createdAt])
+  @@index([status, createdAt])
+}
+
+enum WorkflowType {
+  SMS_TRIAGE
+  VOICE_TRANSCRIPTION
+  LEAD_QUALIFICATION
+  SUPPORT_ROUTING
+  CUSTOM
+}
+
+enum WorkflowStatus {
+  IDLE
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum RunStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  TIMED_OUT
+}
+
+// ─── Idempotency Keys ──────────────────────────────────────────────────────────
+
+model IdempotencyRecord {
+  key         String   @id
+  responseBody Json
+  statusCode   Int
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+
+  @@index([expiresAt])
+}
+
+// ─── Webhook Events ────────────────────────────────────────────────────────────
+
+model WebhookEvent {
+  id          String           @id @default(cuid())
+  source      String           // "twilio" | "vonage" | "sinch"
+  eventType   String
+  rawPayload  Json
+  signature   String?
+  status      WebhookStatus    @default(PENDING)
+  attempts    Int              @default(0)
+  processedAt DateTime?
+  errorMessage String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([source, eventType, createdAt])
+  @@index([status, createdAt])
+}
+
+enum WebhookStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+  DEAD_LETTERED
+}
+
+// ─── Audit Log ─────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  action       String
+  actor        String?  // user ID or system
+  resourceType String
+  resourceId   String?
+  changes      Json?
+  metadata     Json?
+  ip           String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  // Polymorphic optional relations
+  messageId    String?
+  message      Message?    @relation(fields: [messageId], references: [id])
+  voiceCallId  String?
+  voiceCall    VoiceCall?  @relation(fields: [voiceCallId], references: [id])
+  workflowId   String?
+  workflow     AIWorkflow? @relation(fields: [workflowId], references: [id])
+  workflowRunId String?
+  workflowRun   WorkflowRun? @relation(fields: [workflowRunId], references: [id])
+
+  @@index([resourceType, resourceId, createdAt])
+  @@index([actor, createdAt])
+  @@index([action, createdAt])
+}
