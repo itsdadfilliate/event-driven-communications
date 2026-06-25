@@ -1,5 +1,3 @@
-# CPaaS Platform
-
 A production-grade, AI-first Communications Platform as a Service (CPaaS) starter built on a modern TypeScript stack. Demonstrates senior engineering patterns: clean module boundaries, idempotent event processing, retry-safe webhook handling, structured logging, and scalable AWS-ready infrastructure.
 
 ---
